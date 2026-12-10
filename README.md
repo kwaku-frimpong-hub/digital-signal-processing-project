@@ -1,8 +1,8 @@
-# DSP Project — Milestones 1–4
+# DSP Project — Milestones 1–5
 
-Foundations, transmission, our DFT/FFT algorithms, fast convolution, and the
-WAV listening demonstration are implemented. The experiment suite and final
-submission material belong to later milestones.
+Foundations, transmission, our DFT/FFT algorithms, fast convolution, WAV audio,
+and the reproducible experiment suite are implemented. Final submission
+packaging remains in Milestone 6.
 
 ## Setup and run
 
@@ -392,3 +392,153 @@ Use separate output directories for comparisons you want to retain.
    output validation, unchanged metrics, and input-file overwrite protection.
 
 No sample-rate converter or external audio dependency has been added.
+
+## Milestone 5 — reproducible experiments
+
+Run the full suite from `project/`:
+
+```bash
+uv run python experiments/milestone5.py
+```
+
+For a faster smoke run (all conditions, shorter audio and fewer timing sizes):
+
+```bash
+uv run python experiments/milestone5.py --quick --output-dir results/milestone5_quick
+```
+
+Customize duration, repetitions, or benchmark input seed:
+
+```bash
+uv run python experiments/milestone5.py --duration 2 --repeats 7 --seed 2026 \
+  --output-dir results/milestone5_repeat
+```
+
+Do not run other CPU-heavy work concurrently with measurements. These are
+practical wall-clock benchmarks, not isolated laboratory measurements.
+The numerical/audio cases are deterministic; timings and system metadata
+are expected to vary between runs. Reusing an output directory overwrites
+generated files; use a new directory when retaining comparisons.
+
+### Controlled conditions
+
+All 16 conditions use 16 kHz, the FFT backend, and the same two-tone inputs:
+channel 1 = 200/650 Hz, channel 2 = 450/850 Hz, amplitudes 0.45/0.25.
+Default duration is one second. A single setting changes relative to the
+101-tap Hamming baseline, except for the explicitly labeled window/tap grid.
+
+| Study | Conditions |
+| --- | --- |
+| Filter/window grid | 11, 31, 51, 101, 201 taps × Hamming/rectangular |
+| Cutoff | 600, 1000 (baseline), 1300 Hz |
+| Carrier spacing | Second carrier 4500, 5000 (baseline), 6000 Hz; first fixed at 2000 Hz |
+| Deliberate overlap | Carriers 2000 and 2900 Hz |
+| Deliberate aliasing | Carriers 2000 and 7800 Hz; upper band exceeds 8 kHz Nyquist |
+
+Baseline rows are reused across studies instead of unnecessarily repeated.
+The two failure cases explicitly enable unsafe bands and capture configuration
+warnings in their records and console output. They are experiments, not
+recommended operating settings.
+
+The 850 Hz tone is intentionally near the 1 kHz cutoff, illustrating how
+receiver transition-band attenuation can cause error even without band overlap.
+Changing cutoff changes the sender-filtered reference too; low reconstruction
+error alone does not mean all raw-input frequencies survived.
+
+### Measurements
+
+Each condition saves:
+
+- Full configuration, expected failure (if any), captured warnings, nominal
+  positive-frequency bands, duration, seed, and causal delays.
+- Per-channel aggregate aligned RMSE, steady-state RMSE/relative RMSE, and
+  **boundary-only RMSE**, with sample counts and steady interval indices.
+- Two additional runs, one active source at a time, to measure leakage into
+  the inactive receiver. Leakage ratio = inactive receiver RMS / active
+  sender-filtered reference RMS; leakage dB = 20*log10(ratio).
+- FIR maximum pass-region gain deviation and worst stop-region attenuation,
+  computed using our FFT on at least 4096 points.
+
+The pass diagnostic ends 400 Hz below cutoff; the stop diagnostic starts
+500 Hz above cutoff. These fixed margins deliberately exclude the transition
+region. A short Hamming filter can still have a wide transition extending into
+the chosen stop region; report the measured result rather than assuming it
+must beat rectangular truncation everywhere.
+Gain and error quantities are measured without audio scaling or quantization.
+Reported dB values use a 1e-15 floor for logarithms (a numerical convention,
+not a claim of infinite measurement precision).
+
+### Timing methodology
+
+The full timing grid uses input lengths 256, 1024, 4096 and FIR lengths
+11, 31, 51, 101, 201. Each pair compares direct versus FFT convolution on the
+**same seeded input and same Hamming coefficients**. Two extra small cases
+(N = 32/128, M = 11) also time DFT convolution. DFT timing is limited to output
+lengths at most 512 to avoid impractical quadratic work.
+
+For every timing series:
+
+1. One warm-up, followed by five repetitions by default.
+2. Save raw durations, median, 25th percentile, and 75th percentile.
+3. Check numerical agreement before timing; save maximum sample difference.
+4. Time FIR coefficient construction separately.
+5. Time fresh FFT-plan construction separately, bypassing the plan cache.
+6. Prepopulate the plan cache before convolution processing measurements.
+
+Processing times include validation, allocation/padding, **both** forward
+transforms (including the filter transform), spectral multiplication, inverse
+transform, and cropping. Filter coefficients and FFT twiddle preparation are
+excluded. There is no pretransformed filter cache or block processing.
+Setup is reported separately, not silently included or added to a purported
+cold-start measurement.
+
+This compares our implementations: direct convolution has Python scalar loops,
+while FFT butterflies use NumPy array operations. A large measured speed ratio
+is **not** a universal FFT advantage or an optimized-library crossover estimate.
+The suite records Python/NumPy/Matplotlib versions, OS, architecture, processor
+description where available, logical CPU count, and timer choice.
+Quick mode retains all 16 numerical conditions but uses 0.12-second audio,
+three repetitions, N = 128/512 and M = 11/101, unless overridden.
+
+### Output guide
+
+Start with `results/milestone5/findings.md`, generated from the actual run.
+It contains measured tables and interpretation cautions, not invented results.
+
+| Output | Purpose |
+| --- | --- |
+| `summary.json` | All conditions, environment, seed, raw timing repetitions, and metrics |
+| `cases.csv` | Per-channel reconstruction, boundary, leakage, and filter results |
+| `benchmarks.csv` | Convolution timings, numerical errors, and setup medians |
+| `filter_tradeoffs.png` | Tap count versus error, stop attenuation, and processing time |
+| `frequency_sweeps.png` | Cutoff/carrier changes versus reconstruction error |
+| `frequency_plans.png` | Baseline/overlap/alias sampled spectra with nominal bands |
+| `window_responses.png` | Hamming versus rectangular frequency responses |
+| `convolution_timing.png` | Direct/FFT median timings with interquartile error bars |
+| `setup_costs.png` | FIR coefficient and FFT-plan setup times |
+| `<case>/metrics.json` | Complete per-case record |
+| `<case>/signals.npz` | Unscaled inputs and all intermediate signals |
+| `<case>/comparison.png` | Interior waveform comparison and recovered spectra |
+
+Selected cases also contain listening WAVs: baseline, overlap, aliasing,
+Hamming 11/201, and rectangular 11/101. Compare `reference_1.wav` against
+`recovered_aligned_1.wav`, then repeat for channel 2.
+Source and transmitted WAVs are included as well. **Start at low volume.**
+`listening.json` records **one shared gain across every selected case and file**,
+preserving levels across conditions, with a 0.95 peak limit.
+
+Audio consists of controlled test tones, not an automated perceptual-quality
+assessment or a substitute for listening to your own recordings in Milestone 4.
+Severe aliasing can increase self-distortion without much cross-channel leakage;
+look at both error and leakage metrics.
+
+### Reading order and tests
+
+1. `src/dsp_project/experiments.py`: case definitions, measurements, and timing.
+2. `experiments/milestone5.py`: artifact generation, charts, audio, and findings.
+3. `tests/test_experiments.py`: controlled design, deterministic metrics,
+   deliberate failure effects, boundary partition, and timer statistics.
+4. `tests/test_experiment_demo.py`: quick CLI workflow and artifact validation.
+
+Run `uv run pytest` to include the smoke suite. Timing tests check structure and
+correctness, not a fragile requirement that one algorithm must always be faster.
