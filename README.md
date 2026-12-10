@@ -1,7 +1,8 @@
-# DSP Project — Milestones 1–3
+# DSP Project — Milestones 1–4
 
-Foundations, transmission, our DFT/FFT algorithms, and fast convolution are
-implemented. Audio I/O belongs to a later milestone.
+Foundations, transmission, our DFT/FFT algorithms, fast convolution, and the
+WAV listening demonstration are implemented. The experiment suite and final
+submission material belong to later milestones.
 
 ## Setup and run
 
@@ -284,3 +285,110 @@ Agreement between backends does not eliminate finite-filter distortion: both
 implement the same FIR and therefore have the same reconstruction limitations.
 These are correctness checks, not formal performance benchmarks. Repeated
 timings, setup-cost reporting, and parameter sweeps remain in Milestone 5.
+
+## Milestone 4 — audio transmission and listening
+
+Run the complete demo without downloading audio:
+
+```bash
+uv run python experiments/milestone4.py
+```
+
+This generates two different three-second note sequences at 16 kHz, filters
+them, transmits them together, and reconstructs both using our FFT convolution.
+The notes contain higher harmonics so sender filtering is audible too.
+Synthetic clips are test material, not speech/music recordings.
+
+To transmit your own short clips:
+
+```bash
+uv run python experiments/milestone4.py \
+  --input1 assets/first.wav --input2 assets/second.wav \
+  --output-dir results/my_audio
+```
+
+Supply both files or neither. Both WAV files must have the **same sample
+rate**; the file rate is used automatically, not overwritten with a default.
+`--sample-rate` selects the rate for synthetic clips or asserts the expected
+rate of WAV inputs. It never resamples or relabels WAV samples.
+The default 1 kHz cutoff and 2/5 kHz carriers require sufficient sampling
+headroom; low-rate audio may require different cutoff/carrier settings.
+Unsafe frequency plans are rejected.
+
+### Input policies
+
+- Read uncompressed integer PCM WAV: 8, 16, 24, or 32 bits; mono or stereo.
+- Float WAV, compressed WAV, and more than two channels are unsupported.
+- Default stereo conversion: channel arithmetic mean. Opposite-phase stereo
+  can cancel; `--stereo first` takes only the first (left) channel instead.
+- Default `--length-policy pad`: append silence to the shorter clip.
+- `--length-policy trim`: retain only the common duration.
+- `--length-policy strict`: reject unequal durations.
+- The core numerical pipeline still requires equally long arrays; preparation
+  is explicitly performed by the audio workflow.
+
+Example:
+
+```bash
+uv run python experiments/milestone4.py \
+  --input1 assets/first.wav --input2 assets/second.wav \
+  --stereo first --length-policy trim --num-taps 201 \
+  --output-dir results/audio_trimmed
+```
+
+`--duration` applies only to synthetic generation, not WAV trimming.
+Use short recordings initially: this implementation retains all intermediate
+signals and uses whole-signal FFT convolution, not streaming/block processing.
+
+### Listening outputs and gain
+
+The output directory contains nine mono PCM16 WAV files:
+
+- `source_1.wav`, `source_2.wav`: prepared mono inputs, after pad/trim.
+- `sender_filtered_1.wav`, `sender_filtered_2.wav`: comparison references.
+- `transmitted.wav`: combined modulated signal.
+- `recovered_1.wav`, `recovered_2.wav`: full causal outputs, including tails.
+- `recovered_aligned_1.wav`, `recovered_aligned_2.wav`: remove only the receiver
+  delay, giving the same timeline and length as the sender-filtered references.
+
+**Start playback at low volume**, particularly for the transmitted signal.
+Listen to `sender_filtered_1.wav` versus `recovered_aligned_1.wav`, then repeat
+for channel 2. Compare raw sources with sender-filtered audio separately to hear
+bandwidth reduction; that is not receiver reconstruction error.
+Nothing automatically plays sound.
+
+All listening files receive **one shared, attenuation-only gain** that keeps
+their peaks at or below `--playback-peak` (default 0.95). There is no independent
+per-file normalization. This preserves amplitude relationships across files
+and avoids silently clipping a potentially larger summed waveform.
+The low-level WAV writer rejects samples outside [-1, 1]; exporting exact +1
+uses the largest PCM16 value. PCM16 quantization introduces at most one step
+(1/32768) of sample error.
+
+Numerical computation and error metrics use the original unscaled arrays,
+never exported or re-imported WAV data. The common gain affects listening
+copies only.
+
+Other outputs:
+
+- `metrics.json`: file metadata, preparation policies, configuration, delays,
+  shared playback gain, per-export peaks, and unscaled reconstruction errors.
+- `signals.npz`: unscaled prepared inputs and all intermediate DSP arrays.
+- `audio_comparison.png`: reference/recovered time traces and spectra.
+
+Without changing the output directory, rerunning replaces generated results.
+The demo refuses to overwrite an input file with an output artifact.
+Use separate output directories for comparisons you want to retain.
+
+### Reading and validation
+
+1. `src/dsp_project/audio.py`: PCM conversion, stereo policies, length matching,
+   sample-rate checks, export, and shared playback gain.
+2. `experiments/milestone4.py`: audio preparation, unchanged DSP pipeline, WAV
+   exports, unscaled metrics, and plots.
+3. `tests/test_audio.py`: integer formats, PCM16 round trip, stereo cancellation,
+   length/rate checks, malformed files, clipping rejection, and export gain.
+4. `tests/test_audio_demo.py`: actual CLI runs with synthetic and WAV inputs,
+   output validation, unchanged metrics, and input-file overwrite protection.
+
+No sample-rate converter or external audio dependency has been added.
